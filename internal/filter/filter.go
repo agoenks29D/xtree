@@ -12,8 +12,7 @@ import (
 )
 
 type Options struct {
-	DirsOnly     bool
-	FilesOnly    bool
+	ShowFiles    bool
 	MaxLevel     int
 	Patterns     []string
 	Excludes     []string

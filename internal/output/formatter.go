@@ -12,18 +12,19 @@ import (
 )
 
 type RenderOptions struct {
+	ShowFiles   bool
 	ShowContent bool
 	CopyContent bool
 	MaxFileSize int64
 }
 
 func Render(res *tree.Result, opts RenderOptions) error {
-	summary := fmt.Sprintf("\n%d directories, %d files\n", res.DirCount, res.FileCount)
+	summary := formatSummary(res, opts.ShowFiles)
 	treeOutput := res.TreeText + summary
 
 	var fullContentOutput string
 	if opts.ShowContent || opts.CopyContent {
-		fullContentOutput = buildContentSection(res, opts.MaxFileSize)
+		fullContentOutput = buildContentSection(res, opts)
 	}
 
 	// Print to terminal
@@ -35,20 +36,26 @@ func Render(res *tree.Result, opts RenderOptions) error {
 
 	// Copy to clipboard when -cc is passed
 	if opts.CopyContent {
-		target := fullContentOutput
-		if err := clipboard.WriteAll(target); err != nil {
+		if err := clipboard.WriteAll(fullContentOutput); err != nil {
 			return fmt.Errorf("failed to copy to clipboard: %w", err)
 		}
-		fmt.Println("✔ Copied tree and readable file contents to clipboard.")
+		fmt.Println("✔  Copied tree and readable file contents to clipboard.")
 	}
 
 	return nil
 }
 
-func buildContentSection(res *tree.Result, maxSize int64) string {
+func formatSummary(res *tree.Result, showFiles bool) string {
+	if showFiles {
+		return fmt.Sprintf("\n%d directories, %d files\n", res.DirCount, res.FileCount)
+	}
+	return fmt.Sprintf("\n%d directories\n", res.DirCount)
+}
+
+func buildContentSection(res *tree.Result, opts RenderOptions) string {
 	var sb strings.Builder
 	sb.WriteString(res.TreeText)
-	sb.WriteString(fmt.Sprintf("\n%d directories, %d files\n", res.DirCount, res.FileCount))
+	sb.WriteString(formatSummary(res, opts.ShowFiles))
 
 	if len(res.Files) == 0 {
 		return sb.String()
@@ -57,7 +64,8 @@ func buildContentSection(res *tree.Result, maxSize int64) string {
 	sb.WriteString("\n---\n")
 
 	for _, file := range res.Files {
-		sb.WriteString(fmt.Sprintf("\n### %s\n", file.RelPath))
+		// 1 blank line between file title and file content
+		sb.WriteString(fmt.Sprintf("\n### %s\n\n", file.RelPath))
 
 		info, err := os.Stat(file.FullPath)
 		if err != nil {
@@ -65,7 +73,7 @@ func buildContentSection(res *tree.Result, maxSize int64) string {
 			continue
 		}
 
-		if maxSize > 0 && info.Size() > maxSize {
+		if opts.MaxFileSize > 0 && info.Size() > opts.MaxFileSize {
 			sb.WriteString(fmt.Sprintf("> [Skipped: file size %d bytes exceeds limit]\n", info.Size()))
 			continue
 		}

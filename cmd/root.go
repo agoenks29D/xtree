@@ -14,8 +14,7 @@ import (
 
 func Execute() error {
 	var (
-		dirsOnly    bool
-		filesOnly   bool
+		showFiles   bool
 		level       int
 		patternRaw  string
 		excludeRaw  string
@@ -28,8 +27,7 @@ func Execute() error {
 	)
 
 	fs := pflag.NewFlagSet("xtree", pflag.ExitOnError)
-	fs.BoolVarP(&dirsOnly, "dirs-only", "d", false, "List directories only")
-	fs.BoolVarP(&filesOnly, "files-only", "f", false, "List files only")
+	fs.BoolVarP(&showFiles, "files", "f", false, "Include files in the tree (default is directories only)")
 	fs.IntVarP(&level, "level", "l", 0, "Descend only level directories deep (1 = root only)")
 	fs.StringVarP(&patternRaw, "pattern", "p", "", "Include only files matching comma-separated glob patterns (e.g. '*.go,*.md')")
 	fs.StringVarP(&excludeRaw, "exclude", "e", "", "Exclude files/directories matching comma-separated patterns (e.g. 'dist,*.log')")
@@ -51,10 +49,6 @@ func Execute() error {
 		return nil
 	}
 
-	if dirsOnly && filesOnly {
-		return fmt.Errorf("flags -d (--dirs-only) and -f (--files-only) cannot be used together")
-	}
-
 	targetDir := "."
 	if fs.NArg() > 0 {
 		targetDir = fs.Arg(0)
@@ -65,11 +59,15 @@ func Execute() error {
 		return err
 	}
 
+	patterns := splitCSV(patternRaw)
+
+	// Automatically enable file listing when -c, -cc, or -p is used
+	effectiveShowFiles := showFiles || content || copyContent || len(patterns) > 0
+
 	opts := filter.Options{
-		DirsOnly:     dirsOnly,
-		FilesOnly:    filesOnly,
+		ShowFiles:    effectiveShowFiles,
 		MaxLevel:     level,
-		Patterns:     splitCSV(patternRaw),
+		Patterns:     patterns,
 		Excludes:     splitCSV(excludeRaw),
 		UseGitignore: !noGitignore,
 		ShowAll:      showAll,
@@ -83,6 +81,7 @@ func Execute() error {
 	}
 
 	return output.Render(res, output.RenderOptions{
+		ShowFiles:   effectiveShowFiles,
 		ShowContent: content,
 		CopyContent: copyContent,
 		MaxFileSize: maxSizeKB * 1024,
@@ -122,9 +121,10 @@ func printUsage(fs *pflag.FlagSet) {
 	fmt.Println("\nFlags:")
 	fs.PrintDefaults()
 	fmt.Println("\nExamples:")
-	fmt.Println("  xtree -l 2                  # Show up to 2 levels deep")
-	fmt.Println("  xtree -d                    # Show directories only")
-	fmt.Println("  xtree -f -p '*.go,*.json'   # Show only matching files")
+	fmt.Println("  xtree                       # Show directories only (default)")
+	fmt.Println("  xtree -f                    # Show directories and files")
+	fmt.Println("  xtree -f -l 2               # Show files and directories up to 2 levels deep")
+	fmt.Println("  xtree -p '*.go,*.json'      # Show only matching files and their parent folders")
 	fmt.Println("  xtree -e 'vendor,*.tmp'     # Exclude specific patterns")
 	fmt.Println("  xtree -c                    # Display tree + file contents")
 	fmt.Println("  xtree -cc                   # Copy tree + readable file contents to clipboard")

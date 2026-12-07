@@ -65,12 +65,9 @@ func (b *Builder) Build() (*Result, error) {
 	res := &Result{}
 	var sb strings.Builder
 
-	if b.opts.FilesOnly {
-		b.collectFilesFlat(rootNode, res, &sb)
-	} else {
-		sb.WriteString(rootNode.Name + "/\n")
-		b.renderNodes(rootNode.Children, "", res, &sb)
-	}
+	sb.WriteString("### Files Tree\n\n")
+	sb.WriteString(rootNode.Name + "/\n")
+	b.renderNodes(rootNode.Children, "", res, &sb)
 
 	res.TreeText = sb.String()
 	return res, nil
@@ -128,7 +125,7 @@ func (b *Builder) walk(parent *Node, currentLevel int) bool {
 			parent.Children = append(parent.Children, dirNode)
 			hasMatchedContent = true
 		} else {
-			if b.opts.DirsOnly {
+			if !b.opts.ShowFiles {
 				continue
 			}
 			if !b.engine.MatchesIncludePattern(relPath, name) {
@@ -169,22 +166,6 @@ func (b *Builder) renderNodes(nodes []*Node, prefix string, res *Result, sb *str
 			res.Files = append(res.Files, FileItem{
 				RelPath:  filepath.ToSlash(node.RelPath),
 				FullPath: node.FullPath,
-			})
-		}
-	}
-}
-
-func (b *Builder) collectFilesFlat(node *Node, res *Result, sb *strings.Builder) {
-	for _, child := range node.Children {
-		if child.IsDir {
-			b.collectFilesFlat(child, res, sb)
-		} else {
-			res.FileCount++
-			slashRel := filepath.ToSlash(child.RelPath)
-			sb.WriteString(slashRel + "\n")
-			res.Files = append(res.Files, FileItem{
-				RelPath:  slashRel,
-				FullPath: child.FullPath,
 			})
 		}
 	}
