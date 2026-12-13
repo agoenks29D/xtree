@@ -1,0 +1,100 @@
+name: Release
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    branches: ["main"]
+    types:
+      - completed
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (contoh: v1.0.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       startsWith(github.event.workflow_run.head_branch, 'main') &&
+       startsWith(github.event.workflow_run.head_sha, github.sha)) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve release tag & commit SHA
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+            SHA="${{ github.sha }}"
+          else
+            SHA="${{ github.event.workflow_run.head_sha }}"
+            TAG=$(git ls-remote --tags origin | awk -v sha="$SHA" '$1 == sha {print $2}' | sed 's#refs/tags/##' | grep '^v' | head -n 1)
+          fi
+
+          if [ -z "$TAG" ]; then
+            echo "No release tag (v*) found on commit $SHA in branch main; skipping release."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout target commit
+        if: steps.meta.outputs.should_release == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.sha }}
+
+      - name: Set up Go
+        if: steps.meta.outputs.should_release == 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+          cache: true
+
+      - name: Build binaries & archive assets
+        if: steps.meta.outputs.should_release == 'true'
+        shell: bash
+        run: |
+          mkdir -p dist
+
+          targets=(
+            "windows|amd64|.exe"
+            "windows|arm64|.exe"
+            "linux|amd64|"
+            "linux|arm64|"
+            "darwin|amd64|"
+            "darwin|arm64|"
+          )
+
+          for target in "${targets[@]}"; do
+            IFS='|' read -r goos goarch ext <<< "$target"
+            bin_name="xtree-${goos}-${goarch}${ext}"
+            GOOS="$goos" GOARCH="$goarch" CGO_ENABLED="0" go build -ldflags="-s -w" -o "dist/$bin_name" .
+
+            if [ "$goos" = "windows" ]; then
+              (cd dist && zip -j "xtree-${goos}-${goarch}.zip" "$bin_name")
+            else
+              (cd dist && tar -czf "xtree-${goos}-${goarch}.tar.gz" "$bin_name")
+            fi
+          done
+
+      - name: Publish GitHub Release with assets
+        if: steps.meta.outputs.should_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ steps.meta.outputs.sha }}
+          files: |
+            dist/*.zip
+            dist/*.tar.gz
+          generate_release_notes: true
