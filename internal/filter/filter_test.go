@@ -18,6 +18,17 @@ func writeTempFile(t *testing.T, rel string, content string) string {
 	return fullPath
 }
 
+func writeFileInDir(t *testing.T, dir string, rel string, content string) {
+	t.Helper()
+	fullPath := filepath.Join(dir, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
+		t.Fatalf("mkdir failed: %v", err)
+	}
+	if err := os.WriteFile(fullPath, []byte(content), 0o644); err != nil {
+		t.Fatalf("write file failed: %v", err)
+	}
+}
+
 func TestShouldIgnoreDefaultAndGitignore(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("*.log\nbuild/\n"), 0o644); err != nil {
@@ -109,5 +120,54 @@ func TestIsBinaryFile(t *testing.T) {
 	}
 	if !isBin {
 		t.Error("expected file with null byte to be detected as binary")
+	}
+}
+
+func TestNestedGitIgnoreWithRules(t *testing.T) {
+	root := t.TempDir()
+
+	writeFileInDir(t, root, ".gitignore", "*.log\n")
+	writeFileInDir(t, root, "apps/web/.gitignore", "dist/\n*.local\n")
+
+	writeFileInDir(t, root, "app.log", "log")
+	writeFileInDir(t, root, "main.go", "package main")
+	writeFileInDir(t, root, "apps/web/dist/bundle.js", "js")
+	writeFileInDir(t, root, "apps/web/app.local", "secret")
+	writeFileInDir(t, root, "apps/web/index.html", "<h1>Hi</h1>")
+	writeFileInDir(t, root, "apps/api/app.local", "api-config")
+	writeFileInDir(t, root, "apps/api/server.go", "package api")
+
+	rootRule := LoadGitIgnoreFromDir(root, ".")
+	if rootRule == nil {
+		t.Fatal("expected root .gitignore rule to be loaded")
+	}
+
+	webRule := LoadGitIgnoreFromDir(filepath.Join(root, "apps", "web"), "apps/web")
+	if webRule == nil {
+		t.Fatal("expected nested apps/web/.gitignore rule to be loaded")
+	}
+
+	eng := NewEngine(root, Options{
+		ShowFiles:    true,
+		UseGitignore: true,
+	})
+
+	webRules := []IgnoreRule{*rootRule, *webRule}
+	apiRules := []IgnoreRule{*rootRule}
+
+	if !eng.ShouldIgnoreWithRules("app.log", "app.log", false, []IgnoreRule{*rootRule}) {
+		t.Error("expected root log to be ignored by root .gitignore")
+	}
+	if !eng.ShouldIgnoreWithRules("apps/web/dist", "dist", true, webRules) {
+		t.Error("expected apps/web/dist to be ignored by nested .gitignore")
+	}
+	if !eng.ShouldIgnoreWithRules("apps/web/app.local", "app.local", false, webRules) {
+		t.Error("expected apps/web/app.local to be ignored by nested .gitignore")
+	}
+	if eng.ShouldIgnoreWithRules("apps/web/index.html", "index.html", false, webRules) {
+		t.Error("expected apps/web/index.html to be kept")
+	}
+	if eng.ShouldIgnoreWithRules("apps/api/app.local", "app.local", false, apiRules) {
+		t.Error("expected sibling apps/api/app.local not to be affected by apps/web/.gitignore")
 	}
 }

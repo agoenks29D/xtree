@@ -72,3 +72,44 @@ func TestBuilderPatternPrunesEmptyDirectories(t *testing.T) {
 		t.Error("expected matched_pkg/app.go to be included")
 	}
 }
+
+func TestBuilderRespectsNestedGitIgnore(t *testing.T) {
+	root := t.TempDir()
+
+	createFile(t, root, ".gitignore", "*.log\n")
+	createFile(t, root, "pkg/serviceA/.gitignore", "generated/\n*.gen.go\n")
+
+	createFile(t, root, "debug.log", "log")
+	createFile(t, root, "main.go", "package main")
+
+	createFile(t, root, "pkg/serviceA/generated/wire.go", "package generated")
+	createFile(t, root, "pkg/serviceA/types.gen.go", "package servicea")
+	createFile(t, root, "pkg/serviceA/handler.go", "package servicea")
+
+	createFile(t, root, "pkg/serviceB/generated/keep.go", "package generated")
+	createFile(t, root, "pkg/serviceB/sample.gen.go", "package serviceb")
+
+	b := NewBuilder(root, filter.Options{
+		ShowFiles:    true,
+		UseGitignore: true,
+	})
+
+	res, err := b.Build()
+	if err != nil {
+		t.Fatalf("Build() returned unexpected error: %v", err)
+	}
+
+	if strings.Contains(res.TreeText, "debug.log") {
+		t.Errorf("expected debug.log to be excluded by root .gitignore")
+	}
+
+	for _, f := range res.Files {
+		if f.RelPath == "pkg/serviceA/types.gen.go" || strings.HasPrefix(f.RelPath, "pkg/serviceA/generated/") {
+			t.Errorf("expected %q to be excluded by nested .gitignore", f.RelPath)
+		}
+	}
+
+	if got := strings.Count(res.TreeText, "generated/"); got != 1 {
+		t.Errorf("expected 1 occurrence of 'generated/' (from serviceB), got %d:\n%s", got, res.TreeText)
+	}
+}

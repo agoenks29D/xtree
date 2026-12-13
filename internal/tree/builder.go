@@ -60,7 +60,14 @@ func (b *Builder) Build() (*Result, error) {
 		IsDir:    true,
 	}
 
-	b.walk(rootNode, 1)
+	var initialRules []filter.IgnoreRule
+	if b.opts.UseGitignore {
+		if rootRule := filter.LoadGitIgnoreFromDir(b.rootDir, "."); rootRule != nil {
+			initialRules = append(initialRules, *rootRule)
+		}
+	}
+
+	b.walk(rootNode, 1, initialRules)
 
 	res := &Result{}
 	var sb strings.Builder
@@ -74,7 +81,7 @@ func (b *Builder) Build() (*Result, error) {
 	return res, nil
 }
 
-func (b *Builder) walk(parent *Node, currentLevel int) bool {
+func (b *Builder) walk(parent *Node, currentLevel int, parentRules []filter.IgnoreRule) bool {
 	if b.opts.MaxLevel > 0 && currentLevel > b.opts.MaxLevel {
 		return false
 	}
@@ -82,6 +89,14 @@ func (b *Builder) walk(parent *Node, currentLevel int) bool {
 	entries, err := os.ReadDir(parent.FullPath)
 	if err != nil {
 		return false
+	}
+
+	// Copy active rules so nested .gitignore rules do not leak into sibling branches
+	activeRules := append([]filter.IgnoreRule(nil), parentRules...)
+	if b.opts.UseGitignore && parent.RelPath != "." {
+		if nestedRule := filter.LoadGitIgnoreFromDir(parent.FullPath, parent.RelPath); nestedRule != nil {
+			activeRules = append(activeRules, *nestedRule)
+		}
 	}
 
 	// Sort: directories first, then alphabetical
@@ -104,7 +119,7 @@ func (b *Builder) walk(parent *Node, currentLevel int) bool {
 		}
 		fullPath := filepath.Join(parent.FullPath, name)
 
-		if b.engine.ShouldIgnore(relPath, name, isDir) {
+		if b.engine.ShouldIgnoreWithRules(relPath, name, isDir, activeRules) {
 			continue
 		}
 
@@ -116,7 +131,7 @@ func (b *Builder) walk(parent *Node, currentLevel int) bool {
 				IsDir:    true,
 			}
 
-			childHasMatch := b.walk(dirNode, currentLevel+1)
+			childHasMatch := b.walk(dirNode, currentLevel+1, activeRules)
 
 			// If pattern filter (-p) is active, prune directories with no matching files
 			if len(b.opts.Patterns) > 0 && !childHasMatch {

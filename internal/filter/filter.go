@@ -21,6 +21,11 @@ type Options struct {
 	MaxFileSize  int64
 }
 
+type IgnoreRule struct {
+	BaseRel string
+	Matcher *ignore.GitIgnore
+}
+
 type Engine struct {
 	opts      Options
 	rootDir   string
@@ -52,19 +57,51 @@ func NewEngine(rootDir string, opts Options) *Engine {
 	}
 
 	if opts.UseGitignore {
-		gitignorePath := filepath.Join(rootDir, ".gitignore")
-		if _, err := os.Stat(gitignorePath); err == nil {
-			if gi, err := ignore.CompileIgnoreFile(gitignorePath); err == nil {
-				e.gitIgnore = gi
-			}
+		if rootRule := LoadGitIgnoreFromDir(rootDir, "."); rootRule != nil {
+			e.gitIgnore = rootRule.Matcher
 		}
 	}
 
 	return e
 }
 
-// ShouldIgnore evaluates whether a file or directory must be excluded.
+// LoadGitIgnoreFromDir loads a .gitignore file located directly inside dirPath.
+// baseRel is the directory's path relative to rootDir ("." for the root directory).
+func LoadGitIgnoreFromDir(dirPath string, baseRel string) *IgnoreRule {
+	gitignorePath := filepath.Join(dirPath, ".gitignore")
+	info, err := os.Stat(gitignorePath)
+	if err != nil || info.IsDir() {
+		return nil
+	}
+
+	gi, err := ignore.CompileIgnoreFile(gitignorePath)
+	if err != nil {
+		return nil
+	}
+
+	cleanBase := filepath.ToSlash(filepath.Clean(baseRel))
+	if cleanBase == "" {
+		cleanBase = "."
+	}
+
+	return &IgnoreRule{
+		BaseRel: cleanBase,
+		Matcher: gi,
+	}
+}
+
+// ShouldIgnore evaluates whether a file or directory must be excluded using the root .gitignore.
 func (e *Engine) ShouldIgnore(relPath string, name string, isDir bool) bool {
+	var rules []IgnoreRule
+	if e.gitIgnore != nil {
+		rules = []IgnoreRule{{BaseRel: ".", Matcher: e.gitIgnore}}
+	}
+	return e.ShouldIgnoreWithRules(relPath, name, isDir, rules)
+}
+
+// ShouldIgnoreWithRules evaluates whether a file or directory must be excluded
+// against default excludes, -e patterns, and active nested .gitignore rules.
+func (e *Engine) ShouldIgnoreWithRules(relPath string, name string, isDir bool, rules []IgnoreRule) bool {
 	if !e.opts.ShowAll && defaultExcludes[name] {
 		return true
 	}
@@ -88,14 +125,33 @@ func (e *Engine) ShouldIgnore(relPath string, name string, isDir bool) bool {
 		}
 	}
 
-	// Check .gitignore rules
-	if e.gitIgnore != nil {
-		checkPath := slashPath
-		if isDir && !strings.HasSuffix(checkPath, "/") {
-			checkPath += "/"
-		}
-		if e.gitIgnore.MatchesPath(checkPath) {
-			return true
+	// Check active .gitignore rules from root down to current directory
+	if e.opts.UseGitignore {
+		for _, rule := range rules {
+			if rule.Matcher == nil {
+				continue
+			}
+
+			localRel := slashPath
+			if rule.BaseRel != "." {
+				prefix := rule.BaseRel + "/"
+				if !strings.HasPrefix(slashPath, prefix) {
+					continue
+				}
+				localRel = strings.TrimPrefix(slashPath, prefix)
+			}
+
+			if localRel == "" {
+				continue
+			}
+
+			if isDir && !strings.HasSuffix(localRel, "/") {
+				localRel += "/"
+			}
+
+			if rule.Matcher.MatchesPath(localRel) {
+				return true
+			}
 		}
 	}
 
