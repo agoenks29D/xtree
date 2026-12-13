@@ -5,6 +5,14 @@ All notable changes to **xtree** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-13
+
+### Changed
+- **String Builder Optimization:** Avoided intermediate string concatenation inside `strings.Builder.WriteString` during tree rendering.
+
+### Added
+- **Baseline Unit Tests & CI/CD Workflows:** Added unit tests for `filter` and `tree` packages along with automated GitHub Actions CI and multi-platform release asset builds.
+
 ## [1.0.0] - 2026-12-08
 
 ### Added
