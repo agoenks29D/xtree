@@ -1,5 +1,4 @@
 package tree
-package tree
 
 import (
 	"os"

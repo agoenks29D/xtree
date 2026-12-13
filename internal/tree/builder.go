@@ -66,7 +66,8 @@ func (b *Builder) Build() (*Result, error) {
 	var sb strings.Builder
 
 	sb.WriteString("### Files Tree\n\n")
-	sb.WriteString(rootNode.Name + "/\n")
+	sb.WriteString(rootNode.Name)
+	sb.WriteString("/\n")
 	b.renderNodes(rootNode.Children, "", res, &sb)
 
 	res.TreeText = sb.String()
@@ -158,11 +159,17 @@ func (b *Builder) renderNodes(nodes []*Node, prefix string, res *Result, sb *str
 
 		if node.IsDir {
 			res.DirCount++
-			sb.WriteString(prefix + connector + node.Name + "/\n")
+			sb.WriteString(prefix)
+			sb.WriteString(connector)
+			sb.WriteString(node.Name)
+			sb.WriteString("/\n")
 			b.renderNodes(node.Children, nextPrefix, res, sb)
 		} else {
 			res.FileCount++
-			sb.WriteString(prefix + connector + node.Name + "\n")
+			sb.WriteString(prefix)
+			sb.WriteString(connector)
+			sb.WriteString(node.Name)
+			sb.WriteString("\n")
 			res.Files = append(res.Files, FileItem{
 				RelPath:  filepath.ToSlash(node.RelPath),
 				FullPath: node.FullPath,
