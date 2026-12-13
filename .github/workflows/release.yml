@@ -21,25 +21,31 @@ jobs:
     if: >-
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.conclusion == 'success' &&
-       startsWith(github.event.workflow_run.head_branch, 'main') &&
-       startsWith(github.event.workflow_run.head_sha, github.sha)) ||
+       github.event.workflow_run.head_branch == 'main') ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     steps:
-      - name: Resolve release tag & commit SHA
+      - name: Checkout target commit and tags
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Resolve release tag
         id: meta
         shell: bash
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TAG="${{ inputs.tag }}"
-            SHA="${{ github.sha }}"
+            SHA="$(git rev-parse HEAD)"
           else
             SHA="${{ github.event.workflow_run.head_sha }}"
-            TAG=$(git ls-remote --tags origin | awk -v sha="$SHA" '$1 == sha {print $2}' | sed 's#refs/tags/##' | grep '^v' | head -n 1)
+            TAG=$(git tag --points-at "$SHA" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)
           fi
 
           if [ -z "$TAG" ]; then
-            echo "No release tag (v*) found on commit $SHA in branch main; skipping release."
+            echo "No release tag (v*) points to commit $SHA; skipping release."
             echo "should_release=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -47,12 +53,6 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "should_release=true" >> "$GITHUB_OUTPUT"
-
-      - name: Checkout target commit
-        if: steps.meta.outputs.should_release == 'true'
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ steps.meta.outputs.sha }}
 
       - name: Set up Go
         if: steps.meta.outputs.should_release == 'true'
